@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: mindflow_db
+    environment:
+      POSTGRES_USER: mindflow_user
+      POSTGRES_PASSWORD: mindflow_pass
+      POSTGRES_DB: mindflow_db
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: mindflow_backend
+    ports:
+      - "8001:8000"
+    environment:
+      - POSTGRES_USER=mindflow_user
+      - POSTGRES_PASSWORD=mindflow_pass
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=mindflow_db
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - VALIDATION_MODEL=llama3.2
+      - EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+      - VALID_THRESHOLD=0.6
+      - FRONTEND_URL=http://localhost:5173
+      - KIRAN_MODEL_PATH=/app/Kiran2.0-Model
+      - KIRAN_INFERENCE_URL=http://kiran-inference:8000
+      - ILOGGER_API_URL=http://host.docker.internal:45678/api/logs/ingest
+    volumes:
+      - ./backend:/app
+      - ./Kiran2.0-Model:/app/Kiran2.0-Model
+      - docfiles_volume:/app/docfiles
+    depends_on:
+      - db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  kiran-inference:
+    build:
+      context: .
+      dockerfile: kiran-inference/Dockerfile
+    container_name: kiran_inference
+    environment:
+      - KIRAN_MODEL_PATH=/app/Kiran2.0-Model
+      - ILOGGER_API_URL=http://host.docker.internal:45678/api/logs/ingest
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./Kiran2.0-Model:/app/Kiran2.0-Model
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: mindflow_frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - API_PROXY_TARGET=http://backend:8000
+      - VITE_WS_URL=ws://localhost:8001/ws
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  docfiles_volume:
